@@ -1,0 +1,470 @@
+openapi: 3.1.0
+info:
+  title: API do Gerenciador de Estudo
+  version: 1.0.0
+  description: >-
+    Exige o cookie `acesso` com um JWT válido, exceto em cadastro e login. Toda resposta 4xx segue o
+    schema Erro. Rotas protegidas podem devolver 401 `nao_autenticado` e, fora das situações indicadas
+    em x-situacoes (padrão: ativa), 403 `troca_de_senha_obrigatoria` ou `conta_em_exclusao`. Dados de
+    outro usuário devolvem 404. Entrada com formato inválido devolve 422 `dados_invalidos`.
+servers:
+  - url: /api
+security:
+  - acesso: []
+paths:
+  /cadastro:
+    post:
+      summary: Criar conta comum e entrar
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credenciais' }
+      responses:
+        '201':
+          description: Sucesso
+          headers:
+            Set-Cookie: { schema: { type: string }, description: "Cookie acesso (HttpOnly, SameSite=Strict)" }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conta' }
+        '409': { description: "nome_usuario_indisponivel" }
+  /login:
+    post:
+      summary: Entrar em um aparelho
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [nome_usuario, senha], properties: { nome_usuario: { type: string }, senha: { type: string } } }
+      responses:
+        '200':
+          description: Sucesso
+          headers:
+            Set-Cookie: { schema: { type: string }, description: "Cookie acesso (HttpOnly, SameSite=Strict)" }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conta' }
+        '401': { description: "credenciais_invalidas (não revela qual dado está errado)" }
+        '429': { description: "login_bloqueado" }
+  /logout:
+    post:
+      summary: Encerrar somente o acesso deste aparelho
+      x-situacoes: [ativa, troca_de_senha_obrigatoria, em_exclusao]
+      responses:
+        '204':
+          description: Sucesso
+  /conta:
+    get:
+      summary: Conta atual e resumo da página inicial
+      x-situacoes: [ativa, troca_de_senha_obrigatoria, em_exclusao]
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conta' }
+  /conta/senha:
+    put:
+      summary: Trocar a própria senha e encerrar os outros aparelhos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [senha_atual, nova_senha], properties: { senha_atual: { type: string }, nova_senha: { type: string, minLength: 8 } } }
+      responses:
+        '204':
+          description: Sucesso
+        '422': { description: "senha_incorreta" }
+  /conta/senha-temporaria:
+    put:
+      summary: Definir nova senha após entrar com a temporária
+      x-situacoes: [troca_de_senha_obrigatoria]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [nova_senha], properties: { nova_senha: { type: string, minLength: 8 } } }
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conta' }
+        '409': { description: "senha_nao_e_temporaria" }
+  /conta/tema:
+    put:
+      summary: Salvar o tema
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [tema], properties: { tema: { enum: [claro, escuro] } } }
+      responses:
+        '204':
+          description: Sucesso
+  /conta/skin:
+    put:
+      summary: Ativar a skin padrão ou uma adquirida
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [skin], properties: { skin: { type: string } } }
+      responses:
+        '204':
+          description: Sucesso
+        '409': { description: "skin_nao_adquirida" }
+  /conta/exclusao:
+    post:
+      summary: Pedir a exclusão e encerrar todos os acessos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [senha], properties: { senha: { type: string } } }
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: object, required: [exclusao_em], properties: { exclusao_em: { type: string, format: date-time } } }
+        '422': { description: "senha_incorreta" }
+    delete:
+      summary: Desistir da exclusão
+      x-situacoes: [em_exclusao]
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conta' }
+  /materias:
+    get:
+      summary: Listar matérias ativas
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Materia' } }
+    post:
+      summary: Criar matéria
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DadosMateria' }
+      responses:
+        '201':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Materia' }
+        '409': { description: "nome_de_materia_em_uso" }
+  /materias/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    put:
+      summary: Editar nome e cor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DadosMateria' }
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Materia' }
+        '409': { description: "nome_de_materia_em_uso ou materia_arquivada" }
+  /materias/{id}/arquivamento:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    post:
+      summary: Arquivar e excluir os estudos pendentes
+      responses:
+        '204':
+          description: Sucesso
+        '409': { description: "sessao_em_andamento ou materia_arquivada" }
+  /sessoes:
+    post:
+      summary: Iniciar sessão avulsa ou de um estudo planejado para hoje
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { oneOf: [{ type: object, required: [materia_id, duracao_minutos], properties: { materia_id: { type: integer }, duracao_minutos: { $ref: '#/components/schemas/Duracao' } } }, { type: object, required: [estudo_planejado_id], properties: { estudo_planejado_id: { type: integer } } }] }
+      responses:
+        '201':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sessao' }
+        '409': { description: "sessao_em_andamento, materia_arquivada ou estudo_nao_disponivel" }
+  /sessoes/atual:
+    get:
+      summary: Sessão em andamento e última concluída, com a hora do servidor
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: object, required: [agora, em_andamento, ultima_concluida], properties: { agora: { type: string, format: date-time }, em_andamento: { oneOf: [{ $ref: '#/components/schemas/Sessao' }, { type: 'null' }] }, ultima_concluida: { oneOf: [{ $ref: '#/components/schemas/Sessao' }, { type: 'null' }] } } }
+  /sessoes/{id}/cancelamento:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    post:
+      summary: Cancelar sem recompensa
+      responses:
+        '204':
+          description: Sucesso
+        '409': { description: "sessao_ja_encerrada" }
+  /neuronios:
+    get:
+      summary: Grid de neurônios, do mais recente ao mais antigo, 60 por página
+      parameters:
+        - { name: pagina, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaNeuronios' }
+  /estudos-planejados:
+    get:
+      summary: Estudos de um mês
+      parameters:
+        - { name: mes, in: query, required: true, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/EstudoPlanejado' } }
+    post:
+      summary: Planejar estudo para hoje ou data futura
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DadosEstudoPlanejado' }
+      responses:
+        '201':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EstudoPlanejado' }
+        '409': { description: "materia_arquivada" }
+        '422': { description: "dia_no_passado" }
+  /estudos-planejados/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    put:
+      summary: Editar ou mover estudo pendente
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DadosEstudoPlanejado' }
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EstudoPlanejado' }
+        '409': { description: "estudo_nao_pendente, sessao_em_andamento ou materia_arquivada" }
+        '422': { description: "dia_no_passado" }
+    delete:
+      summary: Excluir estudo pendente
+      responses:
+        '204':
+          description: Sucesso
+        '409': { description: "estudo_nao_pendente ou sessao_em_andamento" }
+  /historico:
+    get:
+      summary: Totais e sessões concluídas, 20 por página, com os mesmos filtros nos dois
+      parameters:
+        - { name: de, in: query, required: false, schema: { type: string, format: date } }
+        - { name: ate, in: query, required: false, schema: { type: string, format: date } }
+        - { name: materia_id, in: query, required: false, schema: { type: integer } }
+        - { name: pagina, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Historico' }
+  /loja:
+    get:
+      summary: Catálogo e saldo
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: object, required: [saldo_moedas, skins], properties: { saldo_moedas: { type: integer }, skins: { type: array, items: { $ref: '#/components/schemas/Skin' } } } }
+  /loja/{skin}/compra:
+    parameters:
+      - { name: skin, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Comprar skin
+      responses:
+        '201':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: object, required: [saldo_moedas], properties: { saldo_moedas: { type: integer } } }
+        '409': { description: "saldo_insuficiente ou skin_ja_adquirida" }
+  /leaderboard:
+    get:
+      summary: Dez primeiros e posição própria
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: object, required: [primeiros, voce], properties: { primeiros: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/PosicaoRanking' } }, voce: { oneOf: [{ $ref: '#/components/schemas/PosicaoRanking' }, { type: 'null' }] } } }
+  /admin/contas/{nome_usuario}:
+    parameters:
+      - { name: nome_usuario, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Localizar conta
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: object, required: [nome_usuario], properties: { nome_usuario: { type: string } } }
+        '403': { description: "acesso_negado" }
+        '404': { description: "conta_nao_encontrada" }
+  /admin/contas/{nome_usuario}/redefinicao-senha:
+    parameters:
+      - { name: nome_usuario, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Gerar senha temporária e encerrar os acessos da conta
+      responses:
+        '201':
+          description: Sucesso
+          content:
+            application/json:
+              schema: { type: object, required: [senha_temporaria, expira_em], properties: { senha_temporaria: { type: string, description: Exibida somente nesta resposta }, expira_em: { type: string, format: date-time } } }
+        '403': { description: "acesso_negado" }
+        '404': { description: "conta_nao_encontrada" }
+components:
+  securitySchemes:
+    acesso: { type: apiKey, in: cookie, name: acesso }
+  schemas:
+    Erro:
+      type: object
+      required: [codigo, mensagem]
+      properties:
+        codigo: { type: string, description: Código estável citado nas respostas }
+        mensagem: { type: string }
+        campos: { type: object, additionalProperties: { type: array, items: { type: string } } }
+    Duracao: { type: integer, enum: [15, 25, 30, 90] }
+    Cor: { type: string, enum: [azul, verde, lilas, rosa, pessego, areia, turquesa, cinza] }
+    Credenciais:
+      type: object
+      required: [nome_usuario, senha]
+      properties:
+        nome_usuario: { type: string, pattern: '^[A-Za-z0-9_]{3,20}$' }
+        senha: { type: string, minLength: 8 }
+    Conta:
+      type: object
+      required: [nome_usuario, papel, situacao, tema, xp_total, saldo_moedas, total_neuronios, skin_ativa, exclusao_em]
+      properties:
+        nome_usuario: { type: string }
+        papel: { enum: [comum, administrador] }
+        situacao: { enum: [ativa, troca_de_senha_obrigatoria, em_exclusao] }
+        tema: { enum: [claro, escuro, null] }
+        xp_total: { type: integer, minimum: 0 }
+        saldo_moedas: { type: integer, minimum: 0 }
+        total_neuronios: { type: integer, minimum: 0 }
+        skin_ativa: { type: string }
+        exclusao_em: { type: [string, 'null'], format: date-time }
+    DadosMateria:
+      type: object
+      required: [nome, cor]
+      properties:
+        nome: { type: string, minLength: 1, maxLength: 60 }
+        cor: { $ref: '#/components/schemas/Cor' }
+    Materia:
+      type: object
+      required: [id, nome, cor, estudos_pendentes]
+      properties:
+        id: { type: integer }
+        nome: { type: string }
+        cor: { $ref: '#/components/schemas/Cor' }
+        estudos_pendentes: { type: integer, minimum: 0 }
+    ResumoMateria:
+      type: object
+      required: [id, nome, cor, arquivada]
+      properties:
+        id: { type: integer }
+        nome: { type: string }
+        cor: { $ref: '#/components/schemas/Cor' }
+        arquivada: { type: boolean }
+    Sessao:
+      type: object
+      required: [id, materia, estudo_planejado_id, duracao_minutos, xp, iniciada_em, termina_em, situacao]
+      properties:
+        id: { type: integer }
+        materia: { $ref: '#/components/schemas/ResumoMateria' }
+        estudo_planejado_id: { type: [integer, 'null'] }
+        duracao_minutos: { $ref: '#/components/schemas/Duracao' }
+        xp: { type: integer }
+        iniciada_em: { type: string, format: date-time }
+        termina_em: { type: string, format: date-time }
+        situacao: { enum: [em_andamento, concluida, cancelada] }
+    PaginaNeuronios:
+      type: object
+      required: [total, pagina, neuronios]
+      properties:
+        total: { type: integer, minimum: 0 }
+        pagina: { type: integer }
+        neuronios: { type: array, items: { type: object, required: [sessao_id, materia, duracao_minutos, tamanho, nascido_em], properties: { sessao_id: { type: integer }, materia: { type: string }, duracao_minutos: { $ref: '#/components/schemas/Duracao' }, tamanho: { type: integer, minimum: 1, maximum: 4 }, nascido_em: { type: string, format: date-time } } } }
+    DadosEstudoPlanejado:
+      type: object
+      required: [materia_id, dia, duracao_minutos]
+      properties:
+        materia_id: { type: integer }
+        dia: { type: string, format: date }
+        duracao_minutos: { $ref: '#/components/schemas/Duracao' }
+    EstudoPlanejado:
+      type: object
+      required: [id, materia, dia, duracao_minutos, situacao, em_andamento]
+      properties:
+        id: { type: integer }
+        materia: { $ref: '#/components/schemas/ResumoMateria' }
+        dia: { type: string, format: date }
+        duracao_minutos: { $ref: '#/components/schemas/Duracao' }
+        situacao: { enum: [pendente, concluido, nao_realizado] }
+        em_andamento: { type: boolean }
+    Historico:
+      type: object
+      required: [total_minutos, total_sessoes, por_materia, pagina, sessoes]
+      properties:
+        total_minutos: { type: integer, minimum: 0 }
+        total_sessoes: { type: integer, minimum: 0 }
+        por_materia: { type: array, items: { type: object, required: [materia, minutos], properties: { materia: { $ref: '#/components/schemas/ResumoMateria' }, minutos: { type: integer } } } }
+        pagina: { type: integer }
+        sessoes: { type: array, items: { $ref: '#/components/schemas/Sessao' } }
+    Skin:
+      type: object
+      required: [chave, nome, preco, situacao]
+      properties:
+        chave: { type: string }
+        nome: { type: string }
+        preco: { type: integer, minimum: 0 }
+        situacao: { enum: [disponivel, adquirida, ativa] }
+    PosicaoRanking:
+      type: object
+      required: [posicao, nome_usuario, xp_total]
+      properties:
+        posicao: { type: integer, minimum: 1 }
+        nome_usuario: { type: string }
+        xp_total: { type: integer, minimum: 1 }
